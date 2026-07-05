@@ -1,21 +1,25 @@
 """
-decrypt_worker.py — 解密后端
-跑子进程 kobackupdec, 实时 pipe stdout 到日志回调.
+decrypt_worker.py — 多进程并行解密后端
+基于 ProcessPoolExecutor 并发跑 kobackupdec.py, 每个 .enc 一个独立子进程.
+进度通过回调函数 push 到 GUI 队列.
 """
 
 import os
 import sys
 import subprocess
 import shutil
+import time
 from pathlib import Path
-from typing import Optional, List
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from typing import Optional, Callable, Dict, List, Tuple
+from multiprocessing import cpu_count
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 KOBACKUPDEC_DIR = PROJECT_ROOT / "kobackupdec"
 KOBACKUPDEC_MAIN = KOBACKUPDEC_DIR / "kobackupdec.py"
 
 
-def find_python_interpreter():
+def find_python_interpreter() -> str:
     """优先用 python3, 其次 python. 都没有就 sys.executable (当前解释器)."""
     for cmd in ("python3", "python"):
         path = shutil.which(cmd)
@@ -24,93 +28,192 @@ def find_python_interpreter():
     return sys.executable
 
 
-def run_kobackupdec(
+# ==========================================================
+# 单文件解密 worker (在子进程里跑)
+# ==========================================================
+def decrypt_single_file(
+    enc_file: str,
     password: str,
-    src_dir: str,
-    dst_dir: str,
+    dst_root: str,
     expand: bool,
     verbose: bool,
-    log_cb,
-):
+    py: str,
+) -> Tuple[str, bool, str, float]:
     """
-    同步跑 kobackupdec, 行级日志实时推 log_cb(str).
+    解密单个 .enc 文件.
 
-    Args:
-        password: HiSuite 备份密码
-        src_dir: 备份根目录
-        dst_dir: 解密输出目录
-        expand: 是否加 -e 自动解 .tar
-        verbose: 是否加 -vv
-        log_cb: callable(str) 接受一行日志
+    Returns:
+        (file_path, ok, message, elapsed_sec)
     """
-    # 1. 校验 kobackupdec.py 存在
-    if not KOBACKUPDEC_MAIN.exists():
-        log_cb(f"[ERROR] kobackupdec.py 不存在: {KOBACKUPDEC_MAIN}")
-        log_cb("       请先运行 ./bin/setup.sh 安装依赖")
-        return
+    start = time.time()
+    enc_path = Path(enc_file)
+    # 输出路径: 保持原目录结构, 把 .enc 改成无后缀 (kobackupdec 自己加 .tar)
+    rel = enc_path.relative_to(enc_path.parents[len(enc_path.parents) - 2]) if False else enc_path.name
+    out_dir = Path(dst_root)
 
-    # 2. 组装命令
-    py = find_python_interpreter()
     cmd = [py, str(KOBACKUPDEC_MAIN)]
     if verbose:
         cmd.append("-vv")
     if expand:
         cmd.append("-e")
-    cmd.extend([password, src_dir, dst_dir])
+    cmd.extend([password, str(enc_path.parent), str(out_dir)])
 
-    log_cb(f"[CMD] {' '.join(cmd[:3])} <password> ...")
-    log_cb(f"[CMD] full: {' '.join(cmd)} (密码已隐藏)")
-    log_cb(f"[ENV] python={py}")
-    log_cb(f"[ENV] cwd={KOBACKUPDEC_DIR}")
-
-    # 3. 用 cwd 进入 kobackupdec 目录跑, 避免相对路径问题
-    # 4. Popen 行级读取 stdout/stderr
     try:
-        proc = subprocess.Popen(
+        proc = subprocess.run(
             cmd,
             cwd=str(KOBACKUPDEC_DIR),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            capture_output=True,
             text=True,
-            bufsize=1,
+            timeout=300,  # 单文件 5 分钟超时
         )
-    except FileNotFoundError as e:
-        log_cb(f"[ERROR] 启动子进程失败: {e}")
-        return
-
-    # 暴露给 GUI 取消按钮
-    import decrypt_worker  # noqa: F401  self-reference trick
-
-    # 拿到全局 process 引用 (GUI 通过它 .terminate)
-    import main_gui  # noqa: F401
-    # 实际上 main_gui 持有 worker_process 引用更安全,
-    # 这里用 signal 机制不方便, 简化做法: 我们用 sys.modules 取
-    # 但解耦更清晰的是 main_gui 在启动时把引用传过来.
-    # 这里折中: 通过文件快照记录 pid, GUI 用 psutil 杀.
-    # -> 简化: 通过 signal 模块在 GUI 里 import 这个 process 引用.
-    # -> 再简化: GUI 在启动 task 前已经把 process ref 传进来.
-    # 这里采取最简方案: log 输出后由 subprocess 自然结束.
-
-    try:
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            # 去掉尾换行, 一行行送 UI
-            line = line.rstrip("\n")
-            if line:
-                log_cb(line)
-        proc.wait()
-        rc = proc.returncode
-        if rc == 0:
-            log_cb(f"[OK] 解密完成, exit={rc}")
-        else:
-            log_cb(f"[WARN] kobackupdec 退出码={rc}, 请检查上方日志")
-    except KeyboardInterrupt:
-        proc.terminate()
-        log_cb("[CANCEL] 用户中断 (Ctrl+C)")
+        ok = (proc.returncode == 0)
+        msg = (proc.stderr or proc.stdout or "").strip().split("\n")[-1][:200] if not ok else "OK"
+        return (str(enc_file), ok, msg, time.time() - start)
+    except subprocess.TimeoutExpired:
+        return (str(enc_file), False, "TIMEOUT (>300s)", time.time() - start)
+    except Exception as e:
+        return (str(enc_file), False, f"ERROR: {e}", time.time() - start)
 
 
-# ===========================================================
-# 暴露给 main_gui 用: 注册当前子进程, 让 cancel 按钮能 terminate
-# ===========================================================
-# 用一个 module-level 变量, GUI 启动 task 前清空, 这里赋值
-CURRENT_PROCESS: Optional[subprocess.Popen] = None
+# ==========================================================
+# 主调度: 扫描 + 并行 + 进度回调
+# ==========================================================
+def scan_enc_files(src_dir: str) -> List[Path]:
+    """扫描目录下所有 .enc 文件 (递归)."""
+    src = Path(src_dir)
+    return sorted(src.rglob("*.enc"))
+
+
+def run_parallel_decrypt(
+    password: str,
+    src_dir: str,
+    dst_dir: str,
+    expand: bool,
+    verbose: bool,
+    workers: int,
+    log_cb: Callable,
+    progress_cb: Optional[Callable] = None,
+    cancel_check: Optional[Callable] = None,
+) -> Dict:
+    """
+    并行解密入口.
+
+    Args:
+        password: HiSuite 备份密码
+        src_dir: 备份根目录
+        dst_dir: 输出根目录
+        expand: -e 自动解 .tar
+        verbose: -vv 详细日志
+        workers: 并行进程数 (老板机器通常 4-8)
+        log_cb: 日志回调 fn(str)
+        progress_cb: 进度回调 fn(done, total, current_file) — 给主进度条
+        cancel_check: fn() -> bool, 返回 True 中止
+
+    Returns:
+        {"total": N, "ok": N_ok, "fail": N_fail, "elapsed_sec": T, "canceled": bool}
+    """
+    py = find_python_interpreter()
+
+    if not KOBACKUPDEC_MAIN.exists():
+        log_cb(f"[ERROR] kobackupdec.py 不存在: {KOBACKUPDEC_MAIN}")
+        log_cb("       请先运行 ./bin/setup.sh 或重新启动 GUI 自动安装")
+        return {"total": 0, "ok": 0, "fail": 0, "elapsed_sec": 0, "canceled": False}
+
+    # 1. 扫描
+    enc_files = scan_enc_files(src_dir)
+    total = len(enc_files)
+    log_cb(f"[SCAN] 找到 {total} 个 .enc 文件 @ {src_dir}")
+    log_cb(f"[ENV] python={py}")
+    log_cb(f"[ENV] workers={workers} (CPU 核心={cpu_count()})")
+    log_cb(f"[CMD] kobackupdec.py {('-vv' if verbose else '')} {('-e' if expand else '')} <password> <src> <dst>")
+
+    if total == 0:
+        log_cb("[WARN] 没有 .enc 文件, 请检查备份目录")
+        return {"total": 0, "ok": 0, "fail": 0, "elapsed_sec": 0, "canceled": False}
+
+    Path(dst_dir).mkdir(parents=True, exist_ok=True)
+
+    # 2. 推送初始进度
+    if progress_cb:
+        progress_cb(0, total, "")
+
+    # 3. 并行执行
+    ok_count = 0
+    fail_count = 0
+    canceled = False
+    done_count = 0
+    t_start = time.time()
+
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        futures = {
+            pool.submit(
+                decrypt_single_file,
+                str(f),
+                password,
+                dst_dir,
+                expand,
+                verbose,
+                py,
+            ): f
+            for f in enc_files
+        }
+
+        fname = ""
+        ok = False
+        msg = "no-result"
+        elapsed = 0.0
+        for future in as_completed(futures):
+            # 取消检查
+            if cancel_check and cancel_check():
+                log_cb("[CANCEL] 用户中止, 终止未完成任务...")
+                canceled = True
+                # 取消所有未启动的 future
+                for fut in futures:
+                    if not fut.done():
+                        fut.cancel()
+                break
+
+            try:
+                enc_file, ok, msg, elapsed = future.result()
+                done_count += 1
+                fname = Path(enc_file).name
+            except Exception as e:
+                done_count += 1
+                fail_count += 1
+                fname = "exception"
+                ok = False
+                msg = str(e)
+                log_cb(f"[{done_count}/{total}] ✗ EXCEPTION: {e}")
+
+            if ok:
+                ok_count += 1
+                log_cb(f"[{done_count}/{total}] ✓ {fname}  ({elapsed:.1f}s)")
+            else:
+                # 仅在 try 块失败 (msg 已设) 时打印, exception 分支已单独打印
+                if fname != "exception":
+                    fail_count += 1
+                    log_cb(f"[{done_count}/{total}] ✗ {fname}: {msg}")
+
+            if progress_cb:
+                progress_cb(done_count, total, fname)
+
+    elapsed_total = time.time() - t_start
+
+    log_cb("")
+    log_cb("=" * 60)
+    if canceled:
+        log_cb(f"[CANCELED] 已中止: 完成 {done_count}/{total}")
+    else:
+        log_cb(f"[DONE] 全部完成: {ok_count} ok / {fail_count} fail / {total} total")
+    log_cb(f"[TIME] 总耗时 {elapsed_total:.1f}s ({elapsed_total/60:.1f} min)")
+    if total > 0:
+        log_cb(f"[SPEED] 平均 {elapsed_total/total:.2f}s/file, 并发 {workers} workers")
+    log_cb("=" * 60)
+
+    return {
+        "total": total,
+        "ok": ok_count,
+        "fail": fail_count,
+        "elapsed_sec": elapsed_total,
+        "canceled": canceled,
+    }

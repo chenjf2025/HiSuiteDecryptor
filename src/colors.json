@@ -1,0 +1,167 @@
+{
+  "color": [
+    {
+      "name": "start_window_background",
+      "value": "#F5F1EB"
+    },
+
+    {
+      "name": "morandi_sage",
+      "value": "#A8B5A0"
+    },
+    {
+      "name": "morandi_blush",
+      "value": "#D4B5B0"
+    },
+    {
+      "name": "morandi_blue",
+      "value": "#9CB0C4"
+    },
+    {
+      "name": "morandi_dust",
+      "value": "#C9C2BC"
+    },
+    {
+      "name": "morandi_olive",
+      "value": "#B5B49E"
+    },
+    {
+      "name": "morandi_clay",
+      "value": "#C4A89E"
+    },
+    {
+      "name": "morandi_mauve",
+      "value": "#B5A8B5"
+    },
+    {
+      "name": "morandi_mist",
+      "value": "#D8D9D2"
+    },
+
+    {
+      "name": "bg_page",
+      "value": "#FAF8F4"
+    },
+    {
+      "name": "bg_card",
+      "value": "#FFFFFF"
+    },
+    {
+      "name": "bg_card_hover",
+      "value": "#F5F1EB"
+    },
+    {
+      "name": "bg_input",
+      "value": "#FBFAF7"
+    },
+    {
+      "name": "divider",
+      "value": "#E8E3DC"
+    },
+    {
+      "name": "divider_strong",
+      "value": "#D4CFC6"
+    },
+
+    {
+      "name": "text_primary",
+      "value": "#3D3D3A"
+    },
+    {
+      "name": "text_secondary",
+      "value": "#8A8680"
+    },
+    {
+      "name": "text_muted",
+      "value": "#B5B0A8"
+    },
+    {
+      "name": "text_inverse",
+      "value": "#FFFFFF"
+    },
+
+    {
+      "name": "accent",
+      "value": "#7A8B6F"
+    },
+    {
+      "name": "accent_hover",
+      "value": "#6B7A60"
+    },
+    {
+      "name": "accent_pressed",
+      "value": "#5C6B52"
+    },
+    {
+      "name": "accent_muted",
+      "value": "#C4CCC0"
+    },
+
+    {
+      "name": "danger",
+      "value": "#C08878"
+    },
+    {
+      "name": "danger_hover",
+      "value": "#B07A6A"
+    },
+    {
+      "name": "warning",
+      "value": "#D4B07A"
+    },
+    {
+      "name": "success",
+      "value": "#9CB59C"
+    },
+    {
+      "name": "info",
+      "value": "#9CB0C4"
+    },
+    {
+      "name": "disabled",
+      "value": "#D8D3CC"
+    },
+    {
+      "name": "disabled_text",
+      "value": "#B5B0A8"
+    },
+
+    {
+      "name": "log_debug",
+      "value": "#8A8680"
+    },
+    {
+      "name": "log_info",
+      "value": "#7A8B6F"
+    },
+    {
+      "name": "log_warn",
+      "value": "#C0946A"
+    },
+    {
+      "name": "log_error",
+      "value": "#B07060"
+    },
+    {
+      "name": "log_meta",
+      "value": "#9CB0C4"
+    },
+
+    {
+      "name": "progress_track",
+      "value": "#E8E3DC"
+    },
+    {
+      "name": "progress_fill",
+      "value": "#9CB0C4"
+    },
+    {
+      "name": "progress_stripe",
+      "value": "#C4D0DE"
+    },
+    {
+      "name": "shadow",
+      "value": "#3D3D3A"
+    }
+  ]
+}
