@@ -1,0 +1,27 @@
+# kobackupdec 是首次启动 git clone 拉下来的, 不进版本
+kobackupdec/
+
+# Python 缓存
+__pycache__/
+*.pyc
+*.pyo
+
+# Mac 系统垃圾
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# IDE
+.idea/
+.vscode/
+*.iml
+*.swp
+
+# venv
+venv/
+.venv/
+env/
+
+# 测试输出
+/tmp/run_out.log
